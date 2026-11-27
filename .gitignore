@@ -221,3 +221,7 @@ __marimo__/
 
 .env
 *.zip
+*.csv
+results
+books
+syzygy

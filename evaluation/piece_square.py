@@ -27,7 +27,7 @@ class PST:
         elif piece_type == chess.BISHOP:
             values = 13 * self.centers
         elif piece_type == chess.ROOK:
-            values = np.full_like(self.ranks, 2 * self.ranks)
+            values = np.full_like(self.ranks, 2 * self.ranks, dtype=np.float64)
             values += np.where(self.ranks == 6, 18.0, 0.0)
         elif piece_type == chess.QUEEN:
             values = 8 * self.centers

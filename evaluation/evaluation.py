@@ -1,9 +1,9 @@
 import chess
 
-from evaluation import king_safety_score
-from material import material_score
-from piece_square import PST
-from pawn_structure import pawn_structure_score
+from .king_safety_score import king_safety_score
+from .material import material_score
+from .piece_square import PST
+from .pawn_structure import pawn_structure_score
 import configs
 
 def evaluate(board: chess.Board, mode: str = "classical"):
@@ -23,7 +23,7 @@ def evaluate(board: chess.Board, mode: str = "classical"):
     pst_score = pst.piece_square_score(board)
 
     if mode == "pst":
-        return material + pst
+        return material + pst_score
 
     if mode == "classical":
         return material + pst_score + pawn_structure_score(board) + king_safety_score(board)

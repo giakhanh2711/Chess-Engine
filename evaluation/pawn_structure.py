@@ -1,10 +1,7 @@
-from pickle import TRUE
-from turtle import left
-
 import chess
 
-def pawn_structure_score(board: chess.Board, color):
-    """Penalize doubled and isolated pawns."""
+def pawn_structure_score(board: chess.Board):
+    """Penalize doubled and isolated pawns; reward passed pawns."""
     score = 0.0
 
     for color, sign in ((chess.WHITE, 1.0), (chess.BLACK, -1.0)):
@@ -13,37 +10,40 @@ def pawn_structure_score(board: chess.Board, color):
 
         pawn_positions = []
         for sq in chess.scan_forward(pawns):
-            pawn_positions.append((chess.square_file(sq), chess.square_rank(sq)))
+            pawn_positions.append(
+                (chess.square_file(sq), chess.square_rank(sq))
+            )
 
         enemy_positions = []
-        for sq in chess.scan_forward(pawns):
-            enemy_positions.append((chess.square_file(sq), chess.square_rank(sq)))
+        for sq in chess.scan_forward(enemy_pawns):
+            enemy_positions.append(
+                (chess.square_file(sq), chess.square_rank(sq))
+            )
 
+        # Count pawns on each file
         file_counts = [0] * 8
-        for file, _ in pawn_positions: # Count #pawns for each file
+        for file, _ in pawn_positions:
             file_counts[file] += 1
 
-        doubled = 0
-        for c in file_counts:
-            doubled += max(c - 1, 0)
+        # Penalize doubled pawns
+        doubled = sum(max(c - 1, 0) for c in file_counts)
         score += sign * (-14.0 * doubled)
 
-        isolated = 0 # Count isolated pawns for each side
+        # Penalize isolated pawns
+        isolated = 0
         for file in range(8):
             if file_counts[file] == 0:
                 continue
 
-            left_empty = False
-            if file == 0 or file_counts[file - 1] == 0:
-                left_empty = True
-
+            left_empty = file == 0 or file_counts[file - 1] == 0
             right_empty = file == 7 or file_counts[file + 1] == 0
 
             if left_empty and right_empty:
-                isolated += 1
+                isolated += file_counts[file]
 
         score += sign * (-11.0 * isolated)
 
+        # Reward passed pawns
         for file, rank in pawn_positions:
             passed = True
 
@@ -59,9 +59,8 @@ def pawn_structure_score(board: chess.Board, color):
                     passed = False
                     break
 
-            if passed: # No enemy's pawn ahead on the same file
+            if passed:
                 advance = rank if color == chess.WHITE else 7 - rank
                 score += sign * (8.0 + 5.0 * advance)
 
     return score
-    

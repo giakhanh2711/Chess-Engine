@@ -21,3 +21,7 @@ ENGINE_SCORE = {
     "draw": 0.5,
     "loss": 0.0
 }
+
+
+TAMU_BASE_URL = ""
+SONNET_MODEL = ""
