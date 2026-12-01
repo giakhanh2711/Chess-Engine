@@ -1,0 +1,27 @@
+[
+  {
+    "name": "free_queen",
+    "category": "tactical",
+    "fen": "4k3/8/8/8/8/8/4q3/4K3 w - - 0 1"
+  },
+  {
+    "name": "mate_in_one",
+    "category": "tactical",
+    "fen": "7k/6pp/5KQ1/8/8/8/8/8 w - - 0 1"
+  },
+  {
+    "name": "in_check_rook",
+    "category": "tactical",
+    "fen": "4k3/8/8/8/8/8/4r3/4K3 w - - 0 1"
+  },
+  {
+    "name": "queen_check_capture",
+    "category": "tactical",
+    "fen": "4k3/8/8/8/8/8/3q4/3RK3 w - - 0 1"
+  },
+  {
+    "name": "rook_check_capture",
+    "category": "tactical",
+    "fen": "4k3/8/8/8/8/8/4r3/4K2R w - - 0 1"
+  }
+]

@@ -1,175 +1,38 @@
 
+import argparse
+
 import chess
 import chess.engine
 import csv
 from collections import defaultdict
 from statistics import mean
 
+from dotenv import load_dotenv
+
 from engine import ChessEngine
+from positions.position_loader import load_positions
 
+import logging
+from pathlib import Path
 
-# ==========================================
-# CONFIGURATION
-# ==========================================
+Path("logs").mkdir(exist_ok=True)
+
+logging.basicConfig(
+    filename="logs/benchmark_stockfish.log",
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S"
+)
+
+logger = logging.getLogger(__name__)
 
 STOCKFISH_PATH = "/opt/homebrew/bin/stockfish"
 
 ENGINE_DEPTH = 3
 STOCKFISH_DEPTH = 12
 
-VARIANTS = ["material", "pst", "classical"]
-
-
-# ==========================================
-# OPENING SEQUENCES
-# ==========================================
-
-OPENING_LINES = {
-    "Italian_Game": """
-        e4 e5 Nf3 Nc6 Bc4 Bc5
-        c3 Nf6 d3 d6 O-O O-O
-        Re1 a6 Bb3 Ba7 h3 h6
-    """,
-
-    "Ruy_Lopez": """
-        e4 e5 Nf3 Nc6 Bb5 a6
-        Ba4 Nf6 O-O Be7 Re1 b5
-        Bb3 d6 c3 O-O h3
-    """,
-
-    "Sicilian_Defense": """
-        e4 c5 Nf3 d6 d4 cxd4
-        Nxd4 Nf6 Nc3 a6 Be3 e6
-        f3 b5 Qd2 Nbd7 O-O-O Bb7
-    """,
-
-    "French_Defense": """
-        e4 e6 d4 d5 Nc3 Bb4
-        e5 c5 a3 Bxc3+ bxc3 Ne7
-        Nf3 Nbc6 Bd3 c4 Be2
-    """,
-
-    "Queens_Gambit": """
-        d4 d5 c4 e6 Nc3 Nf6
-        Bg5 Be7 e3 O-O Nf3 h6
-        Bh4 b6 Bd3 Bb7 O-O
-    """
-}
-
-
-# ==========================================
-# TACTICAL POSITIONS
-# ==========================================
-
-TACTICAL_POSITIONS = {
-    "free_queen": (
-        "4k3/8/8/8/8/8/4q3/4K3 w - - 0 1"
-    ),
-
-    "mate_in_one": (
-        "7k/6pp/5KQ1/8/8/8/8/8 w - - 0 1"
-    ),
-
-    "in_check_rook": (
-        "4k3/8/8/8/8/8/4r3/4K3 w - - 0 1"
-    ),
-
-    "queen_check_capture": (
-        "4k3/8/8/8/8/8/3q4/3RK3 w - - 0 1"
-    ),
-
-    "rook_check_capture": (
-        "4k3/8/8/8/8/8/4r3/4K2R w - - 0 1"
-    )
-}
-
-
-# ==========================================
-# ENDGAME POSITIONS
-# ==========================================
-
-ENDGAME_POSITIONS = {
-    "king_and_pawn": (
-        "8/8/8/3k4/8/4K3/4P3/8 w - - 0 1"
-    ),
-
-    "rook_endgame": (
-        "8/8/8/8/8/4k3/8/4K2R w - - 0 1"
-    ),
-
-    "king_pawn_race": (
-        "8/8/8/8/4k3/8/4P3/4K3 b - - 0 1"
-    ),
-
-    "rook_vs_king": (
-        "8/8/8/8/8/2k5/8/2K1R3 w - - 0 1"
-    )
-}
-
-
-# ==========================================
-# BUILD TEST POSITIONS
-# ==========================================
-
-def build_positions():
-
-    positions = []
-
-    # Starting position
-    positions.append({
-        "name": "starting_position",
-        "category": "opening",
-        "fen": chess.STARTING_FEN
-    })
-
-    # Generate opening and middlegame positions
-    for opening_name, move_text in OPENING_LINES.items():
-
-        board = chess.Board()
-
-        moves = move_text.split()
-
-        # Take snapshots after these half-move counts
-        snapshot_plies = {
-            6, 10, 14, len(moves)
-        }
-
-        for ply, san_move in enumerate(moves, start=1):
-
-            board.push_san(san_move)
-
-            if ply in snapshot_plies:
-
-                category = (
-                    "opening" if ply <= 10
-                    else "middlegame"
-                )
-
-                positions.append({
-                    "name": f"{opening_name}_ply_{ply}",
-                    "category": category,
-                    "fen": board.fen()
-                })
-
-    # Add tactical positions
-    for name, fen in TACTICAL_POSITIONS.items():
-
-        positions.append({
-            "name": name,
-            "category": "tactical",
-            "fen": fen
-        })
-
-    # Add endgame positions
-    for name, fen in ENDGAME_POSITIONS.items():
-
-        positions.append({
-            "name": name,
-            "category": "endgame",
-            "fen": fen
-        })
-
-    return positions
+VARIANTS = ["material", "pst", "pawn", "king", "classical"]
 
 
 # ==========================================
@@ -212,15 +75,11 @@ def evaluate_stockfish(board, stockfish, move=None):
     return score_to_cp(score), info
 
 
-# ==========================================
-# YOUR ENGINE
-# ==========================================
-
 def benchmark_variant(board, variant):
 
     engine = ChessEngine(
         evaluator_mode=variant,
-        depth=ENGINE_DEPTH
+        depth=ENGINE_DEPTH,
     )
 
     try:
@@ -241,11 +100,11 @@ def benchmark_variant(board, variant):
 # RUN BENCHMARK
 # ==========================================
 
-def run_benchmark():
+def run_benchmark(path_positions="positions/positions"):
 
-    positions = build_positions()
+    positions = load_positions(path=path_positions)
 
-    print("Total positions:", len(positions))
+    logger.info("Total positions: %s", len(positions))
 
     stockfish = chess.engine.SimpleEngine.popen_uci(
         STOCKFISH_PATH
@@ -255,7 +114,7 @@ def run_benchmark():
 
     try:
 
-        print("Stockfish:", stockfish.id["name"])
+        logger.info("Stockfish: %s", stockfish.id["name"])
 
         for position in positions:
 
@@ -269,14 +128,14 @@ def run_benchmark():
                 )
 
             if board.is_game_over(claim_draw=True):
-                print("Skipping terminal position:", position["name"])
+                logger.info("Skipping terminal position: %s", position["name"])
                 continue
 
-            print("\n" + "=" * 65)
-            print("POSITION:", position["name"])
-            print("CATEGORY:", position["category"])
-            print("TURN:", "White" if board.turn else "Black")
-            print("=" * 65)
+            logger.info("\n" + "=" * 65)
+            logger.info("POSITION: %s", position["name"])
+            logger.info("CATEGORY: %s", position["category"])
+            logger.info("TURN: %s", "White" if board.turn else "Black")
+            logger.info("=" * 65)
 
             # Get Stockfish's best move and score
             best_score, best_info = evaluate_stockfish(
@@ -286,16 +145,9 @@ def run_benchmark():
 
             best_move = best_info["pv"][0]
 
-            print(
-                "Stockfish best move:",
-                board.san(best_move)
-            )
+            logger.info(f"Stockfish best move: {board.san(best_move)}")
 
-            print(
-                "Stockfish best score:",
-                best_score,
-                "cp"
-            )
+            logger.info(f"Stockfish best score: {best_score} cp")
 
             # Cache scores for moves selected by our variants
             move_score_cache = {
@@ -310,7 +162,7 @@ def run_benchmark():
                 )
 
                 if move is None:
-                    print(variant, "returned None")
+                    logger.info(variant, "returned None")
                     continue
 
                 move_uci = move.uci()
@@ -333,7 +185,7 @@ def run_benchmark():
 
                 san = board.san(move)
 
-                print(
+                logger.info(
                     f"{variant:10} "
                     f"Move: {san:8} "
                     f"Score: {move_score:7} "
@@ -361,7 +213,7 @@ def run_benchmark():
     # ======================================
 
     if not rows:
-        print("No benchmark results were produced.")
+        logger.info("No benchmark results were produced.")
         return
 
     fieldnames = [
@@ -392,7 +244,7 @@ def run_benchmark():
         writer.writerows(rows)
 
     # ======================================
-    # PRINT SUMMARY
+    # logger.info SUMMARY
     # ======================================
 
     grouped = defaultdict(list)
@@ -401,9 +253,9 @@ def run_benchmark():
         key = (row["category"], row["variant"])
         grouped[key].append(row)
 
-    print("\n\n" + "=" * 65)
-    print("BENCHMARK SUMMARY")
-    print("=" * 65)
+    logger.info("\n\n" + "=" * 65)
+    logger.info("BENCHMARK SUMMARY")
+    logger.info("=" * 65)
 
     categories = [
         "opening",
@@ -414,7 +266,7 @@ def run_benchmark():
 
     for category in categories:
 
-        print(f"\n{category.upper()}")
+        logger.info(f"\n{category.upper()}")
 
         for variant in VARIANTS:
 
@@ -431,14 +283,18 @@ def run_benchmark():
                 r["nodes"] for r in results
             )
 
-            print(
+            logger.info(
                 f"{variant:10} "
                 f"Average loss: {avg_loss:8.2f} cp "
                 f"Average nodes: {avg_nodes:8.1f}"
             )
 
-    print("\nResults saved to stockfish_benchmark.csv")
+    logger.info("\nResults saved to stockfish_benchmark.csv")
 
 
 if __name__ == "__main__":
-    run_benchmark()
+    load_dotenv()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--path_positions", default="positions/positions")
+    args = parser.parse_args()
+    run_benchmark(args.path_positions)

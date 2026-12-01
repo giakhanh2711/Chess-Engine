@@ -1,105 +1,177 @@
 import argparse
 import csv
-import json
 import os
 import random
 from collections import defaultdict
 import math
 import chess
 from pathlib import Path
+import shutil
+
+from dotenv import load_dotenv
 
 from engine import ChessEngine
 import configs
 from llm_client import LLMClient, LLMEvaluator, LLMPlayer
 from game_logger import GameLogger
+from positions.position_loader import load_positions
 
 def normal_score_interval(wins, draws, losses):
     n = wins + draws + losses
-    if not n:
-        return 0.0, 0.0
 
-    avg_score = (wins * configs.ENGINE_SCORE["win"] + draws * configs.ENGINE_SCORE["draw"]) / n
-    se = math.sqrt(max(avg_score * (1 - avg_score) / n, 0.0))
-    return max(0.0, avg_score - configs.Z * se), min(1.0, avg_score + configs.Z * se)
+    if n < 2:
+        return 0.0, 1.0
 
+    win_score = configs.ENGINE_SCORE["win"]
+    draw_score = configs.ENGINE_SCORE["draw"]
+    loss_score = configs.ENGINE_SCORE.get("loss", 0.0)
 
-def load_positions(path):
-    if not path:
-        return [("starting_position", chess.Board())]
+    avg_score = (
+        wins * win_score
+        + draws * draw_score
+        + losses * loss_score
+    ) / n
 
-    with open(path) as f:
-        data = json.load(f)
+    sum_squared = (
+        wins * win_score ** 2
+        + draws * draw_score ** 2
+        + losses * loss_score ** 2
+    )
 
-    positions = []
-    for item in data:
-        positions.append((item["id"], chess.Board(item["fen"])))
+    variance = max(
+        (sum_squared - n * avg_score ** 2) / (n - 1),
+        0.0
+    )
 
-    return positions
+    se = math.sqrt(variance / n)
 
+    return (
+        max(0.0, avg_score - configs.Z * se),
+        min(1.0, avg_score + configs.Z * se)
+    )
 
-def make_player(kind, depth, book, syzygy, llm_client):
+def make_player(kind, depth, book, syzygy, llm_client, tt_cache_dir):
     if kind == "llm_direct":
         return DirectAdapter(LLMPlayer(llm_client))
 
     llm_evaluator = None
 
     if kind == "llm":
-        llm_evaluator = LLMEvaluator(llm_client)
+        llm_evaluator = LLMEvaluator(
+            llm_client,
+            cache_path="cache/llm_evaluations.json"
+        )
 
-    # kind = llm, classical,...
-    engine = ChessEngine(kind, depth, book, syzygy, llm_evaluator)
+    engine = ChessEngine(
+        kind,
+        depth,
+        book,
+        syzygy,
+        llm_evaluator
+    )
 
-    return EngineAdapter(engine)
+    tt_path = str(Path(tt_cache_dir) / f"transposition_table_{kind}_depth{depth}.pkl")
+
+    engine.load_tt(tt_path)
+
+    return EngineAdapter(engine, tt_path)
+
+
+def get_llm_cache_stats(player):
+    if not isinstance(player, EngineAdapter):
+        return {
+            "cache_hits": 0,
+            "cache_misses": 0,
+            "cache_api_calls": 0,
+            "cache_hit_rate": 0.0
+        }
+
+    evaluator = player.engine.llm_evaluator
+
+    if evaluator is None:
+        return {
+            "cache_hits": 0,
+            "cache_misses": 0,
+            "cache_api_calls": 0,
+            "cache_hit_rate": 0.0
+        }
+
+    hits = evaluator.cache_hits
+    misses = evaluator.cache_misses
+    total = hits + misses
+
+    return {
+        "cache_hits": hits,
+        "cache_misses": misses,
+        "cache_api_calls": evaluator.api_calls,
+        "cache_hit_rate": hits / total if total else 0.0
+    }
 
 
 class EngineAdapter:
-    def __init__(self, engine):
+    def __init__(self, engine, tt_path):
         self.engine = engine
+        self.tt_path = tt_path
 
-    def move(self, board):
-        return self.engine.choose_move(board)
+    def move(self, board, temperature=0.0):
+        return self.engine.choose_move(
+            board,
+            temperature=temperature
+        )
 
     def close(self):
-        self.engine.close()
+        try:
+            if self.engine.llm_evaluator is not None:
+                self.engine.llm_evaluator.save_cache()
+
+            self.engine.save_tt(self.tt_path)
+
+        finally:
+            self.engine.close()
 
 
 class DirectAdapter:
     def __init__(self, player):
         self.player = player
 
-    def move(self, board):
-        return self.player.choose_move(board)
+    def move(self, board, temperature=0.0):
+        return self.player.choose_move(board, temperature=temperature)
 
     def close(self):
         pass
 
 
-def match_protocol(
-    start_board: chess.Board,
-    white_player,
-    black_player,
-    max_plies=180
-):
+def match_protocol(start_board: chess.Board, white_player, black_player, max_plies=180, game_logger=None,
+    game_id=None,
+    game_metadata=None):
     board = start_board.copy()
     moves = []
+
+    if game_logger is not None:
+        metadata = game_metadata or {}
+        game_logger.log_game_start(
+            game_id=game_id,
+            start_board=board,
+            **metadata
+        )
 
     for ply in range(max_plies):
         if board.is_game_over(claim_draw=True):
             break
 
-        player = (
-            white_player
-            if board.turn == chess.WHITE
-            else black_player
-        )
+        player = white_player if board.turn == chess.WHITE else black_player
 
         player_color = "White" if board.turn == chess.WHITE else "Black"
 
-        move = player.move(board)
+        move = player.move(board, temperature=1.0)
 
-        # Invalid move: the player forfeits.
         if move is None or move not in board.legal_moves:
             result = "0-1" if board.turn == chess.WHITE else "1-0"
+
+            if game_logger is not None:
+                game_logger.log_game_end(
+                    game_id, board, result, "invalid_move_forfeit", len(moves)
+                )
 
             return result, board, moves, "invalid_move_forfeit"
 
@@ -117,35 +189,68 @@ def match_protocol(
             "fen": board.fen(),
         })
 
+        if game_logger is not None:
+            game_logger.log_move(game_id, moves[-1])
+
     outcome = board.outcome(claim_draw=True)
 
     if outcome is not None:
-        return (
-            outcome.result(),
-            board,
-            moves,
-            outcome.termination.name
+        result = outcome.result()
+        termination = outcome.termination.name
+    else:
+        result = None
+        termination = "max_plies"
+
+    if game_logger is not None:
+        game_logger.log_game_end(
+            game_id, board, result, termination, len(moves)
         )
 
-    # Maximum number of plies reached.
-    return "1/2-1/2", board, moves, "max_plies"
+    return result, board, moves, termination
+
+
+def save_summaries(summaries, output):
+    if not summaries:
+        return
+
+    with open(output, "w", newline="") as f:
+        writer = csv.DictWriter(
+            f,
+            fieldnames=list(summaries[0].keys())
+        )
+        writer.writeheader()
+        writer.writerows(summaries)
 
 
 def main():
+    load_dotenv()
     parser = argparse.ArgumentParser()
     parser.add_argument("--positions", default=None)
-    parser.add_argument("--variants", nargs="+", default=["material", "pst", "classical", "llm", "llm_direct"])
+    parser.add_argument("--variants", nargs="+", default=["material", "pst", "pawn", "king", "classical", "llm", "llm_direct"])
     parser.add_argument("--depth", type=int, default=2)
     parser.add_argument("--repeats", type=int, default=2)
-    parser.add_argument("--max-plies", type=int, default=180)
+    parser.add_argument("--max_plies", type=int, default=180)
 
     parser.add_argument("--book", default=os.getenv("POLYGLOT_BOOK") or None)
     parser.add_argument("--syzygy", default=os.getenv("SYZYGY_PATH") or None)
-    parser.add_argument("--output", default="results/match_results.csv")
-    parser.add_argument("--game-log", default="results/game_logs.jsonl")
+    parser.add_argument("--output", '-o', default="results/match_results.csv")
+    parser.add_argument("--game-log", '-l', default="results/game_logs.jsonl")
     parser.add_argument("--seed", default=2026)
+    parser.add_argument("--tt-cache-dir", default="cache/experiment_tt")
 
     args = parser.parse_args()
+
+    print(f"Load opening book at {args.book}")
+    print(f"Load syzygy book at {args.syzygy}")
+
+    tt_cache_dir = Path(args.tt_cache_dir)
+
+    if tt_cache_dir.exists():
+        shutil.rmtree(tt_cache_dir)
+
+    tt_cache_dir.mkdir(parents=True, exist_ok=True)
+
+    print(f"Using fresh transposition table cache: {tt_cache_dir}")
 
     game_logger = GameLogger(args.game_log)
     game_counter = 0
@@ -168,95 +273,115 @@ def main():
         for b in args.variants[i + 1:]:
             print(f"\n\nCompare evaluation {a} with {b}")
             stats = defaultdict(int)
-            for pos_id, pos in positions:
-                for rep in range(args.repeats):
-                    for swap in (False, True): # 2 engine variants swap color
-                        start = pos.copy()
-                        if swap:
-                            start = pos.mirror()
 
-                        pa = make_player(a, args.depth, args.book, args.syzygy, client)
-                        pb = make_player(b, args.depth, args.book, args.syzygy, client)
-                        
-                        white, black = (pa, pb)
-                        if swap:
-                            white, black = (pb, pa)
+            pa = make_player(a, args.depth, args.book, args.syzygy, client, tt_cache_dir)
+            pb = make_player(b, args.depth, args.book, args.syzygy, client, tt_cache_dir)
 
-                        game_counter += 1
+            try:
+                for position in positions:
+                    pos_id = position["name"]
+                    fen = position["fen"]
+                    for rep in range(args.repeats):
+                        print(f"Start rep {rep + 1}")
+                        for swap in (False, True): # 2 engine variants swap color
+                            start = chess.Board(fen)
+                            if swap:
+                                start = start.mirror()
 
-                        try:
+                            white, black = (pa, pb)
+                            if swap:
+                                white, black = (pb, pa)
+
+                            game_counter += 1
+
+                            white_variant = b if swap else a
+                            black_variant = a if swap else b
+
                             result, final_board, moves, termination = match_protocol(
-                                start,
-                                white,
-                                black,
-                                args.max_plies
-                            )
-                        finally:
-                            pa.close()
-                            pb.close()
+                                                    start,
+                                                    white,
+                                                    black,
+                                                    args.max_plies,
+                                                    game_logger=game_logger,
+                                                    game_id=game_counter,
+                                                    game_metadata={
+                                                        "variant_a": a,
+                                                        "variant_b": b,
+                                                        "white_variant": white_variant,
+                                                        "black_variant": black_variant,
+                                                        "position_id": pos_id,
+                                                        "repeat": rep + 1,
+                                                        "color_swapped": swap,
+                                                        "depth": args.depth
+                                                    }
+                                                )
 
-                        white_variant = b if swap else a
-                        black_variant = a if swap else b
+                            if termination == "max_plies":
+                                stats["unfinished"] += 1
+                                continue
 
-                        game_logger.log_game(
-                            game_id=game_counter,
-                            variant_a=a,
-                            variant_b=b,
-                            white_variant=white_variant,
-                            black_variant=black_variant,
-                            start_board=start,
-                            final_board=final_board,
-                            moves=moves,
-                            result=result,
-                            termination=termination,
-                            depth=args.depth,
-                            position_id=pos_id,
-                            repeat=rep + 1,
-                            color_swapped=swap,
-                        )
+                            a_is_white = not swap
 
-                        a_is_white = not swap
+                            a_result = result
+                            if not a_is_white:
+                                if result == "1-0":
+                                    a_result = "0-1"
+                                elif result == "0-1":
+                                    a_result = "1-0"
 
-                        a_result = result
-                        if not a_is_white:
-                            if result == "1-0":
-                                a_result = "0-1"
-                            elif result == "0-1":
-                                a_result = "1-0"
+                            if a_result == "1-0":
+                                stats["wins"] += 1
+                            elif a_result == "0-1":
+                                stats["losses"] += 1
+                            else:
+                                stats["draws"] += 1
 
-                        if a_result == "1-0":
-                            stats["wins"] += 1
-                        elif a_result == "0-1":
-                            stats["losses"] += 1
-                        else:
-                            stats["draws"] += 1
+                low, high = normal_score_interval(wins=stats["wins"],
+                                                    draws=stats["draws"],
+                                                    losses=stats["losses"])
 
-            low, high = normal_score_interval(wins=stats["wins"],
-                                                draws=stats["draws"],
-                                                losses=stats["losses"])
+                completed = stats["wins"] + stats["draws"] + stats["losses"]
+                n = sum(stats.values())
 
-            n = sum(stats.values())
+                cache_stats_a = get_llm_cache_stats(pa)
+                cache_stats_b = get_llm_cache_stats(pb)
 
-            summaries.append({
-                "variant_a": a,
-                "variant_b": b,
-                **stats,
-                "games": n,
-                "score_pct_a": (stats["wins"] + 0.5 * stats["draws"]) / n if n else 0,
-                "score_ci95_low": low,
-                "score_ci95_high": high,
-                "depth": args.depth,
-                "positions": len(positions),
-                "repeats_per_position": args.repeats
-            })
-            print(summaries[-1])
+                print(f"{a} LLM cache: {cache_stats_a}")
+                print(f"{b} LLM cache: {cache_stats_b}")
+                
+                summaries.append({
+                    "variant_a": a,
+                    "variant_b": b,
+                    **stats,
+                    "games": n,
+                    "completed": completed,
+                    "score_pct_a": (stats["wins"] + 0.5 * stats["draws"]) / completed if completed else 0,
+                    "score_ci95_low": low,
+                    "score_ci95_high": high,
+                    "depth": args.depth,
+                    "positions": len(positions),
+                    "repeats_per_position": args.repeats,
+                    "llm_cache_hits_a": cache_stats_a["cache_hits"],
+                    "llm_cache_misses_a": cache_stats_a["cache_misses"],
+                    "llm_cache_api_calls_a": cache_stats_a["cache_api_calls"],
+                    "llm_cache_hit_rate_a": cache_stats_a["cache_hit_rate"],
+
+                    "llm_cache_hits_b": cache_stats_b["cache_hits"],
+                    "llm_cache_misses_b": cache_stats_b["cache_misses"],
+                    "llm_cache_api_calls_b": cache_stats_b["cache_api_calls"],
+                    "llm_cache_hit_rate_b": cache_stats_b["cache_hit_rate"],
+                })
+                print(summaries[-1])
+
+                save_summaries(summaries, args.output)
+
+            finally:
+                try:
+                    pa.close()
+                finally:
+                    pb.close()
 
     if summaries:
-        with open(args.output, "w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=list(summaries[0].keys()))
-            writer.writeheader()
-            writer.writerows(summaries)
-
         print(f"\nSaved {args.output}")
         
 

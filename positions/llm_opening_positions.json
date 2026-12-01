@@ -1,0 +1,19 @@
+{
+    "description": "A reduced set of representative opening positions for comparing LLM-based chess evaluation against direct LLM move selection.",
+    "starting_position": false,
+    "snapshot_plies": [
+        10
+    ],
+    "lines": [
+        {
+            "name": "Italian_Game",
+            "category": "opening",
+            "moves": "e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6"
+        },
+        {
+            "name": "Sicilian_Defense",
+            "category": "opening",
+            "moves": "e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6"
+        }
+    ]
+}

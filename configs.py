@@ -1,6 +1,11 @@
 import chess
+from evaluation.piece_square import PST
 
 WIN_SCORE = 100_000
+QUIESCENCE_DEPTH = 4
+
+
+PST_EVALUATOR = PST()
 
 PIECE_VALUES = {
     chess.PAWN: 100,
@@ -23,5 +28,5 @@ ENGINE_SCORE = {
 }
 
 
-TAMU_BASE_URL = ""
-SONNET_MODEL = ""
+TAMU_BASE_URL = "https://chat.tamu.ai/api"
+SONNET_MODEL = "protected.Claude Sonnet 4.5"

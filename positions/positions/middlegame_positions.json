@@ -1,0 +1,33 @@
+{
+  "description": "Later snapshots from the same opening lines. Kept in a separate file so benchmark results can be grouped by category.",
+  "snapshot_plies": [
+    14,
+    "end"
+  ],
+  "lines": [
+    {
+      "name": "Italian_Game",
+      "moves": "e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6 O-O O-O Re1 a6 Bb3 Ba7 h3 h6"
+    },
+    {
+      "name": "Ruy_Lopez",
+      "moves": "e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O h3"
+    },
+    {
+      "name": "Sicilian_Defense",
+      "moves": "e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be3 e6 f3 b5 Qd2 Nbd7 O-O-O Bb7"
+    },
+    {
+      "name": "French_Defense",
+      "moves": "e4 e6 d4 d5 Nc3 Bb4 e5 c5 a3 Bxc3+ bxc3 Ne7 Nf3 Nbc6 Bd3 c4 Be2"
+    },
+    {
+      "name": "Queens_Gambit",
+      "moves": "d4 d5 c4 e6 Nc3 Nf6 Bg5 Be7 e3 O-O Nf3 h6 Bh4 b6 Bd3 Bb7 O-O"
+    },
+    {
+      "name": "Kings_Indian_Defense",
+      "moves": "d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nc6 d5 Ne7"
+    }
+  ]
+}

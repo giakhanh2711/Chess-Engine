@@ -10,7 +10,5 @@ def material_score(board: chess.Board):
         score += value * len(board.pieces(piece_type, chess.WHITE))
         score -= value * len(board.pieces(piece_type, chess.BLACK))
 
-    return score
-    np.fromiter()
-    
+    return score    
 

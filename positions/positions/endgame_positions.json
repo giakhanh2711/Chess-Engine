@@ -1,0 +1,22 @@
+[
+  {
+    "name": "king_and_pawn",
+    "category": "endgame",
+    "fen": "8/8/8/3k4/8/4K3/4P3/8 w - - 0 1"
+  },
+  {
+    "name": "rook_endgame",
+    "category": "endgame",
+    "fen": "8/8/8/8/8/4k3/8/4K2R w - - 0 1"
+  },
+  {
+    "name": "king_pawn_race",
+    "category": "endgame",
+    "fen": "8/8/8/8/4k3/8/4P3/4K3 b - - 0 1"
+  },
+  {
+    "name": "rook_vs_king",
+    "category": "endgame",
+    "fen": "8/8/8/8/8/2k5/8/2K1R3 w - - 0 1"
+  }
+]

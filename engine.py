@@ -1,10 +1,17 @@
 import chess
 import chess.polyglot
 import chess.syzygy
+import pickle
+from pathlib import Path
 from dataclasses import dataclass
-from evaluation.evaluation import evaluate as classical_evaluate
+import os
 
+from evaluation.evaluation import evaluate as classical_evaluate
 import configs
+
+import logging
+
+logger = logging.getLogger(__name__)
 
 EXACT, LOWER, UPPER = 0, 1, 2
 
@@ -21,7 +28,8 @@ class SearchAborted(Exception):
 
 class ChessEngine:
     def __init__(self, evaluator_mode="classical", depth=3, book_path = None,
-                 syzygy_path=None, llm_evaluator=None, max_nodes=250_000, max_n_tb = 5):
+                 syzygy_path=None, llm_evaluator=None, max_nodes=250_000, max_n_tb = 5, debug=False):
+        self.debug = debug
         self.evaluator_mode = evaluator_mode
         self.depth = depth
         self.llm_evaluator = llm_evaluator
@@ -32,17 +40,28 @@ class ChessEngine:
         self.tablebase = None
         self.max_n_tb = max_n_tb
 
+        if not book_path:
+            book_path = os.getenv("POLYGLOT_BOOK") or None
+        if not syzygy_path:
+            syzygy_path = os.getenv("SYZYGY_PATH") or None
+    
         if book_path:
             try:
                 self.book = chess.polyglot.open_reader(book_path) # MemoryMappedReader
+                logger.info(f"Open opening book successfully at {book_path}")
             except Exception as e:
-                print(f"Could not open Polyglot opening book: {e}")
+                logger.info(f"Could not open Polyglot opening book: {e}")
+        else:
+            logger.info("No opening book file.")
 
         if syzygy_path:
             try:
                 self.tablebase = chess.syzygy.open_tablebase(syzygy_path) # Tablebase
+                logger.info(f"Open syzygy Tablebase successfully at {syzygy_path}")
             except Exception as e:
-                print(f"Could not open Syzygy tablebase: {e}")
+                logger.info(f"Could not open Syzygy tablebase: {e}")
+        else:
+            logger.info("No syzygy endgame tablebase directory.")
 
 
     def close(self):
@@ -52,7 +71,7 @@ class ChessEngine:
             self.tablebase.close()
 
 
-    def get_tt_key(self, board):
+    def get_tt_key(self, board: chess.Board):
         temp_board = board.root()
 
         # Store positions since the last irreversible move.
@@ -80,18 +99,18 @@ class ChessEngine:
         self.nodes += 1
 
 
-    def is_repetition_sensitive(self, board):
+    def is_repetition_sensitive(self, board: chess.Board):
         return board.is_repetition(2)
 
 
-    def eval_score(self, board: chess.Board):
+    def eval_score(self, board: chess.Board, temperature=0.0):
         """
         Score for a position
 
         Return a score
         """
         if self.evaluator_mode == "llm":
-            white_score = self.llm_evaluator.score(board)
+            white_score = self.llm_evaluator.score(board, temperature=temperature)
         else:
             white_score = classical_evaluate(board, self.evaluator_mode)
         return white_score if board.turn else -white_score
@@ -120,26 +139,12 @@ class ChessEngine:
             return 0.0
         except (KeyError, ValueError):
             return None
-
-
-    def probe_tablebase_wdl(self, board):
-        if self.tablebase is None:
-            return None
-
-        if board.occupied.bit_count() > self.max_n_tb:
-            return None
-
-        if board.castling_rights:
-            return None
-
-        try:
-            return self.tablebase.probe_wdl(board)
-
-        except (KeyError, ValueError):
-            return None
         
 
     def terminal_score(self, board: chess.Board, ply):
+        """
+        Utility score at leaf nodes for white
+        """
         if board.is_checkmate():
             return -configs.WIN_SCORE + ply
 
@@ -156,6 +161,10 @@ class ChessEngine:
         """
         moves = list(board.legal_moves) # List of legal moves
         def scoring(move):
+            """
+            Scoring a move
+            1. If the move is found to be the previously stored as best move for that position -> 10,000,000 points
+            """
             if move == tt_move:
                 return 10_000_000
 
@@ -188,7 +197,7 @@ class ChessEngine:
         return moves
 
 
-    def quiescence_search(self, board: chess.Board, alpha, beta, ply, qdepth=8, check_extensions=4):
+    def quiescence_search(self, board: chess.Board, alpha, beta, ply, qdepth=configs.QUIESCENCE_DEPTH, temperature=0.0):
         self.visit_node()
        
         terminal = self.terminal_score(board, ply)
@@ -207,7 +216,7 @@ class ChessEngine:
             
         if not is_checked:
             # 1. Evaluate the current position's score value
-            stand_pat = self.eval_score(board)
+            stand_pat = self.eval_score(board, temperature=temperature)
 
             if stand_pat >= beta:
                 return beta
@@ -217,8 +226,6 @@ class ChessEngine:
             if qdepth <= 0:
                 return stand_pat
 
-        limited_check = is_checked and qdepth <= 0 and check_extensions <= 0
-
         best_score = -float("inf") if is_checked else alpha
 
         for move in self.move_ordering(board):
@@ -227,22 +234,19 @@ class ChessEngine:
 
             board.push(move)
             try:
-                if limited_check:
-                    child_score = self.terminal_score(board, ply + 1)
-                    if child_score is None:
-                        child_score = self.tablebase_score(board)
-                    if child_score is None:
-                        child_score = self.eval_score(board)
-                    score = -child_score
-                else:
-                    next_extensions = check_extensions
-                    if is_checked and qdepth <= 0:
-                        next_extensions -= 1
-                    score = -self.quiescence_search(board, -beta, -alpha, ply + 1, qdepth - 1, next_extensions)
+                score = -self.quiescence_search(
+                    board,
+                    -beta,
+                    -alpha,
+                    ply + 1,
+                    qdepth - 1,
+                    temperature
+                )
             finally:
                 board.pop()
 
             best_score = max(best_score, score)
+
             if score >= beta:
                 return beta
 
@@ -251,7 +255,7 @@ class ChessEngine:
         return best_score if is_checked else alpha
     
 
-    def search(self, board: chess.Board, depth, alpha, beta, ply):
+    def search(self, board: chess.Board, depth, alpha, beta, ply, temperature=0.0):
         """
         Return score of a complete game
         """
@@ -266,7 +270,7 @@ class ChessEngine:
             return tb
 
         if depth <= 0:
-            return self.quiescence_search(board, alpha, beta, ply, qdepth=8, check_extensions=4)
+            return self.quiescence_search(board, alpha, beta, ply, qdepth=8, temperature=temperature)
 
         key = self.get_tt_key(board) # Return information for a chess position
         alpha_orig = alpha
@@ -277,23 +281,29 @@ class ChessEngine:
         tt_move = None
 
         if entry:
+            tt_score = self.score_from_tt(entry.score, ply)
+
             tt_move = entry.best_move
+
             if entry.depth >= depth:
                 if entry.flag == EXACT:
-                    return entry.score
+                    return tt_score
+
                 if entry.flag == LOWER:
-                    alpha = max(alpha, entry.score)
+                    alpha = max(alpha, tt_score)
+
                 elif entry.flag == UPPER:
-                    beta = min(beta, entry.score)
+                    beta = min(beta, tt_score)
+
                 if alpha >= beta:
-                    return entry.score
+                    return tt_score
 
         best_score = -float("inf")
         best_move = None
         for move in self.move_ordering(board, tt_move):
             board.push(move)
             try:
-                score = -self.search(board, depth - 1, -beta, -alpha, ply + 1)
+                score = -self.search(board, depth - 1, -beta, -alpha, ply + 1, temperature)
             finally:
                 board.pop()
 
@@ -313,71 +323,26 @@ class ChessEngine:
             flag = EXACT
 
         if use_tt:
-            self.tt[key] = TTEntry(depth, best_score, flag, best_move)
+            self.tt[key] = TTEntry(depth, self.score_to_tt(best_score, ply), flag, best_move)
 
         return best_score
 
-
-    def choose_move_ori(self, board:chess.Board, depth=None, use_book=True):
-        if board.is_game_over(claim_draw=True):
-            return None
-
-        if use_book and self.book:
-            try:
-                entry = self.book.weighted_choice(board)
-                return entry.move
-            except (IndexError, KeyError):
-                pass
-
-        max_depth = self.depth if depth is None else depth
-        best_move = next(iter(board.legal_moves), None)
-        self.nodes = 0
-        for current_depth in range(1, max_depth + 1):
-            alpha = -float("inf")
-            beta = float("inf")
-            current_best = None
-            current_score = -float("inf")
-
-            tt_move = None
-            key = self.get_tt_key(board)
-            if not self.is_repetition_sensitive(board) and key in self.tt:
-                tt_move = self.tt[key].best_move
-            try:
-                for move in self.move_ordering(board, tt_move):
-                    board.push(move)
-                    try:
-                        score = -self.search(board, current_depth - 1, -beta, -alpha, 1)
-                    finally:
-                        board.pop()
-
-                    if score > current_score:
-                        current_score = score
-                        current_best = move
-                    alpha = max(alpha, score)
-
-            except SearchAborted:
-                break
-
-            if current_best is not None:
-                best_move = current_best
-
-        return best_move
-
     
-    def choose_move(self, board: chess.Board, depth=None, use_book=True):
-        print("\n--- choose_move() called ---")
-        print("FEN:", board.fen())
-        print("Game over:", board.is_game_over(claim_draw=True))
-        print("Legal move count:", board.legal_moves.count())
+    def choose_move(self, board: chess.Board, depth=None, use_book=True, temperature=0.0):
+        if self.debug:
+            logger.info("\n--- choose_move() called ---")
+            logger.info("FEN: %s", board.fen())
+            logger.info("Game over: %s", board.is_game_over(claim_draw=True))
+            logger.info("Legal move count: %s", board.legal_moves.count())
 
         if board.is_game_over(claim_draw=True):
-            print("Position is game over. Returning None.")
+            logger.info("Position is game over. Returning None.")
             return None
 
         if use_book and self.book:
             try:
                 entry = self.book.weighted_choice(board)
-                print("Book move:", entry.move)
+                logger.info("Book move: %s", entry.move)
                 return entry.move
             except (IndexError, KeyError):
                 pass
@@ -385,7 +350,7 @@ class ChessEngine:
         max_depth = self.depth if depth is None else depth
         best_move = next(iter(board.legal_moves), None)
 
-        print("Initial fallback move:", best_move)
+        logger.info("Initial fallback move: %s", best_move)
 
         self.nodes = 0
 
@@ -406,7 +371,7 @@ class ChessEngine:
                     board.push(move)
                     try:
                         score = -self.search(
-                            board, current_depth - 1, -beta, -alpha, 1
+                            board, current_depth - 1, -beta, -alpha, 1, temperature
                         )
                     finally:
                         board.pop()
@@ -418,19 +383,72 @@ class ChessEngine:
                     alpha = max(alpha, score)
 
             except SearchAborted:
-                print("Search aborted at depth:", current_depth)
+                logger.info("Search aborted at depth: %s", current_depth)
                 break
 
             if current_best is not None:
                 best_move = current_best
 
-            print(
+            logger.info(
                 f"Depth {current_depth}: "
                 f"best move={current_best}, "
                 f"score={current_score}, "
                 f"nodes={self.nodes}"
             )
 
-        print("Returning:", best_move)
+        logger.info("Returning: %s", best_move)
         return best_move
+
+
+    
+    def save_tt(self, path="cache/transposition_table.pkl"):
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        temp_path = path.with_suffix(".tmp")
+
+        with open(temp_path, "wb") as f:
+            pickle.dump(self.tt, f, protocol=pickle.HIGHEST_PROTOCOL)
+
+        temp_path.replace(path)
+
+        logger.info(f"Saved {len(self.tt)} transposition table entries.")
+
+
+    def load_tt(self, path="cache/transposition_table.pkl"):
+        path = Path(path)
+
+        if not path.exists():
+            logger.info("No existing transposition table found.")
+            return
+
+        try:
+            with open(path, "rb") as f:
+                self.tt = pickle.load(f)
+
+            logger.info(f"Loaded {len(self.tt)} transposition table entries.")
+
+        except (pickle.UnpicklingError, EOFError, OSError) as e:
+            logger.info(f"Could not load transposition table: {e}")
+
+
+    def score_to_tt(self, score, ply):
+        if score > configs.WIN_SCORE - 1000:
+            return score + ply
+
+        if score < -configs.WIN_SCORE + 1000:
+            return score - ply
+
+        return score
+
+
+    def score_from_tt(self, score, ply):
+        if score > configs.WIN_SCORE - 1000:
+            return score - ply
+
+        if score < -configs.WIN_SCORE + 1000:
+            return score + ply
+
+        return score
+
 
