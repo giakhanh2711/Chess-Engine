@@ -67,7 +67,8 @@ def make_player(kind, depth, book, syzygy, llm_client, tt_cache_dir):
         depth,
         book,
         syzygy,
-        llm_evaluator
+        llm_evaluator,
+        max_nodes=2_000 if kind=="llm" else 250_000
     )
 
     tt_path = str(Path(tt_cache_dir) / f"transposition_table_{kind}_depth{depth}.pkl")
@@ -134,8 +135,8 @@ class DirectAdapter:
     def __init__(self, player):
         self.player = player
 
-    def move(self, board, temperature=0.0):
-        return self.player.choose_move(board, temperature=temperature)
+    def move(self, board, temperature=1.0):
+        return self.player.choose_move(board, temperature=temperature, max_tokens=16_384)
 
     def close(self):
         pass
@@ -158,11 +159,11 @@ def match_protocol(start_board: chess.Board, white_player, black_player, max_pli
     for ply in range(max_plies):
         if board.is_game_over(claim_draw=True):
             break
-
+        
         player = white_player if board.turn == chess.WHITE else black_player
 
         player_color = "White" if board.turn == chess.WHITE else "Black"
-
+        # print(f"It's {player_color}'s turn")
         move = player.move(board, temperature=1.0)
 
         if move is None or move not in board.legal_moves:
@@ -237,6 +238,11 @@ def main():
     parser.add_argument("--game-log", '-l', default="results/game_logs.jsonl")
     parser.add_argument("--seed", default=2026)
     parser.add_argument("--tt-cache-dir", default="cache/experiment_tt")
+    parser.add_argument(
+        "--fresh-tt",
+        action="store_true",
+        help="Wipe existing transposition table cache files before starting",
+    )
 
     args = parser.parse_args()
 
@@ -245,12 +251,13 @@ def main():
 
     tt_cache_dir = Path(args.tt_cache_dir)
 
-    if tt_cache_dir.exists():
+    if args.fresh_tt and tt_cache_dir.exists():
         shutil.rmtree(tt_cache_dir)
+        print(f"Cleared transposition table cache: {tt_cache_dir}")
+    else:
+        print(f"Reusing transposition table cache if present: {tt_cache_dir}")
 
     tt_cache_dir.mkdir(parents=True, exist_ok=True)
-
-    print(f"Using fresh transposition table cache: {tt_cache_dir}")
 
     game_logger = GameLogger(args.game_log)
     game_counter = 0
@@ -264,6 +271,7 @@ def main():
         is_use_llm = True
 
     client = LLMClient() if is_use_llm else None
+    client_direct = LLMClient(model_name="protected.Claude Sonnet 4.5") if is_use_llm else None
 
     positions = load_positions(args.positions)
     summaries = []
@@ -275,27 +283,25 @@ def main():
             stats = defaultdict(int)
 
             pa = make_player(a, args.depth, args.book, args.syzygy, client, tt_cache_dir)
-            pb = make_player(b, args.depth, args.book, args.syzygy, client, tt_cache_dir)
+            pb = make_player(b, args.depth, args.book, args.syzygy, client_direct, tt_cache_dir)
 
             try:
                 for position in positions:
                     pos_id = position["name"]
                     fen = position["fen"]
                     for rep in range(args.repeats):
-                        print(f"Start rep {rep + 1}")
-                        for swap in (False, True): # 2 engine variants swap color
+                        print(f"Start rep {rep + 1}/{args.repeats}")
+                        # for swap in (False, True): # 2 engine variants swap color
+                        for swap in [False, True]: # 2 engine variants swap color
                             start = chess.Board(fen)
-                            if swap:
-                                start = start.mirror()
-
+                            
                             white, black = (pa, pb)
+                            white_variant, black_variant = (a, b)
                             if swap:
                                 white, black = (pb, pa)
+                                white_variant, black_variant = (b, a)
 
                             game_counter += 1
-
-                            white_variant = b if swap else a
-                            black_variant = a if swap else b
 
                             result, final_board, moves, termination = match_protocol(
                                                     start,
@@ -320,18 +326,16 @@ def main():
                                 stats["unfinished"] += 1
                                 continue
 
-                            a_is_white = not swap
+                            if result == "1-0":
+                                winner_variant = white_variant
+                            elif result == "0-1":
+                                winner_variant = black_variant
+                            else:
+                                winner_variant = None
 
-                            a_result = result
-                            if not a_is_white:
-                                if result == "1-0":
-                                    a_result = "0-1"
-                                elif result == "0-1":
-                                    a_result = "1-0"
-
-                            if a_result == "1-0":
+                            if winner_variant == a:
                                 stats["wins"] += 1
-                            elif a_result == "0-1":
+                            elif winner_variant == b:
                                 stats["losses"] += 1
                             else:
                                 stats["draws"] += 1

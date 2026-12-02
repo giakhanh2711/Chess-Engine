@@ -1,7 +1,6 @@
 {
   "description": "Later snapshots from the same opening lines. Kept in a separate file so benchmark results can be grouped by category.",
   "snapshot_plies": [
-    14,
     "end"
   ],
   "lines": [

@@ -2,7 +2,6 @@
   "description": "Opening snapshots. Each move sequence is SAN, applied from the standard starting position. The loader generates FEN snapshots at the requested plies.",
   "starting_position": true,
   "snapshot_plies": [
-    6,
     10
   ],
   "lines": [

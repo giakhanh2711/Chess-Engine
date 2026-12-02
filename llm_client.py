@@ -15,7 +15,7 @@ import configs
 Path("results").mkdir(parents=True, exist_ok=True)
 
 logging.basicConfig(
-    filename="results/experiment.log",
+    filename="results/experiment_ab.log",
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
@@ -118,7 +118,7 @@ class LLMClient:
             ) from exc
 
     
-    def chat(self, messages, temperature=0.0, max_tokens=16_384):
+    def chat(self, messages, temperature=0.0, max_tokens=256):
         if self.rate_limited:
             raise RuntimeError("API rate limit was already reached.")
 
@@ -279,6 +279,7 @@ class LLMEvaluator:
         key = (board.fen(), temperature)
 
         if key in self.cache:
+            logger.info("Cache evaluator hit")
             self.cache_hits += 1
             return self.cache[key]
 
@@ -320,10 +321,14 @@ class LLMEvaluator:
         raw = self.client.chat(messages=[
             {
                 "role": "system",
-                "content": "You are an expert chess position evaluator."
+                "content": (
+                        "You are a silent chess evaluation engine. "
+                        "Output ONLY a single integer between -1000 and 1000. "
+                        "Never output words, reasoning, analysis, or punctuation."
+                    ),
             },
             {"role": "user", "content": prompt}
-        ], temperature=temperature, max_tokens=16_384)
+        ], temperature=temperature, max_tokens=256)
 
         if not raw:
             raise ValueError("LLM returned an empty evaluation.")
@@ -355,7 +360,7 @@ class LLMPlayer:
         self.client = client
 
 
-    def choose_move(self, board: chess.Board, temperature=0.0):
+    def choose_move(self, board: chess.Board, temperature=0.0, max_tokens=256):
         legal_moves = [move.uci() for move in board.legal_moves]
 
         if not legal_moves:
@@ -384,7 +389,7 @@ class LLMPlayer:
 
         raw = self.client.chat(messages=[{"role": "system", "content": "You are a strong chess player. "},
                                          {"role": "user", "content": prompt}],
-                                max_tokens=16_384,
+                                max_tokens=max_tokens,
                                 temperature=temperature)
 
         if not raw:

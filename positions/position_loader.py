@@ -61,7 +61,7 @@ def load_positions(path="positions"):
         if isinstance(data, dict) and "lines" in data:
             if file_path.stem == "opening_positions" or "opening" in file_path.stem:
                 category = "opening"
-            elif file_path.stem == "middlegame_positions":
+            elif file_path.stem == "middlegame_positions" or "middle" in file_path.stem:
                 category = "middlegame"
             elif "positions" not in file_path.stem:
                 raise ValueError(
@@ -94,4 +94,5 @@ def load_positions(path="positions"):
             raise ValueError(f'Duplicate position name: {item["name"]}')
         seen_names.add(item["name"])
 
+    print(positions)
     return positions

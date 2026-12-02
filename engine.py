@@ -270,7 +270,8 @@ class ChessEngine:
             return tb
 
         if depth <= 0:
-            return self.quiescence_search(board, alpha, beta, ply, qdepth=8, temperature=temperature)
+            # return self.quiescence_search(board, alpha, beta, ply, qdepth=configs.QUIESCENCE_DEPTH, temperature=temperature)
+            return self.eval_score(board, temperature=temperature)
 
         key = self.get_tt_key(board) # Return information for a chess position
         alpha_orig = alpha
@@ -335,9 +336,9 @@ class ChessEngine:
             logger.info("Game over: %s", board.is_game_over(claim_draw=True))
             logger.info("Legal move count: %s", board.legal_moves.count())
 
-        if board.is_game_over(claim_draw=True):
-            logger.info("Position is game over. Returning None.")
-            return None
+        # if board.is_game_over(claim_draw=True):
+        #     logger.info("Position is game over. Returning None.")
+        #     return None
 
         if use_book and self.book:
             try:
@@ -399,7 +400,6 @@ class ChessEngine:
         logger.info("Returning: %s", best_move)
         return best_move
 
-
     
     def save_tt(self, path="cache/transposition_table.pkl"):
         path = Path(path)
@@ -412,21 +412,21 @@ class ChessEngine:
 
         temp_path.replace(path)
 
-        logger.info(f"Saved {len(self.tt)} transposition table entries.")
+        logger.info(f"Saved {len(self.tt)} transposition table entries to {path}")
 
 
-    def load_tt(self, path="cache/transposition_table.pkl"):
+    def load_tt(self, path="cache/experiment_tt/transposition_table.pkl"):
         path = Path(path)
 
         if not path.exists():
-            logger.info("No existing transposition table found.")
+            logger.info(f"No existing transposition table found in {path}")
             return
 
         try:
             with open(path, "rb") as f:
                 self.tt = pickle.load(f)
 
-            logger.info(f"Loaded {len(self.tt)} transposition table entries.")
+            logger.info(f"Loaded {len(self.tt)} transposition table entries from {path}")
 
         except (pickle.UnpicklingError, EOFError, OSError) as e:
             logger.info(f"Could not load transposition table: {e}")
