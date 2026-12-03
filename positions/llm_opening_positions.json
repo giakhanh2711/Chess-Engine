@@ -1,7 +1,7 @@
 [
     {
-    "name": "starting_position",
-    "category": "opening",
-    "fen": "r1bqk2r/1pppbppp/p1n2n2/4p3/B2PP3/5N2/PPP2PPP/RNBQ1RK1 b kq - 0 6"
+        "name": "starting_position",
+        "category": "opening",
+        "fen": "8/2k5/p5Kp/1p6/PbP5/5P2/1P5P/R6R w - - 0 38"
     }
 ]

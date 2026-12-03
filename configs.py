@@ -2,7 +2,7 @@ import chess
 from evaluation.piece_square import PST
 
 WIN_SCORE = 100_000
-QUIESCENCE_DEPTH = 1
+QUIESCENCE_DEPTH = 8
 
 
 PST_EVALUATOR = PST()

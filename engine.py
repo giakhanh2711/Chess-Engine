@@ -26,6 +26,48 @@ class SearchAborted(Exception):
     pass
 
 
+def select_dtz_move(
+    board: chess.Board,
+    tablebase: chess.syzygy.Tablebase,
+    max_n_tb: int = 5,
+) -> chess.Move | None:
+    """Choose a root move using Syzygy DTZ when piece count is within tablebase limits."""
+    if board.occupied.bit_count() > max_n_tb or board.castling_rights:
+        return None
+
+    best_move: chess.Move | None = None
+    best_rank: tuple[int, int] | None = None
+    remaining_plies = max(0, 100 - board.halfmove_clock)
+
+    for move in board.legal_moves:
+        board.push(move)
+
+        if board.is_checkmate():
+            board.pop()
+            return move
+
+        try:
+            dtz = -tablebase.probe_dtz(board)
+        except (chess.syzygy.MissingTableError, KeyError, ValueError):
+            board.pop()
+            return None
+
+        board.pop()
+
+        if dtz > 0 and dtz <= remaining_plies:
+            rank = (2, -dtz)
+        elif dtz == 0 or abs(dtz) > remaining_plies:
+            rank = (1, 0)
+        else:
+            rank = (0, -dtz)
+
+        if best_rank is None or rank > best_rank:
+            best_rank = rank
+            best_move = move
+
+    return best_move
+
+
 class ChessEngine:
     def __init__(self, evaluator_mode="classical", depth=3, book_path = None,
                  syzygy_path=None, llm_evaluator=None, max_nodes=250_000, max_n_tb = 5, debug=False):
@@ -62,6 +104,13 @@ class ChessEngine:
                 logger.info(f"Could not open Syzygy tablebase: {e}")
         else:
             logger.info("No syzygy endgame tablebase directory.")
+
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
 
 
     def close(self):
@@ -143,13 +192,21 @@ class ChessEngine:
 
     def terminal_score(self, board: chess.Board, ply):
         """
-        Utility score at leaf nodes for white
+        Utility score at leaf nodes for side-to-move (negamax)
         """
+        # 1. Repetition & 50-move draw checks
+        if board.halfmove_clock >= 100 or board.is_repetition(2):
+            return 0.0
+
+        # 2. Insufficient material draw
+        if board.is_insufficient_material():
+            return 0.0
+
+        # 3. Checkmate or stalemate (requires checking legal moves)
         if board.is_checkmate():
             return -configs.WIN_SCORE + ply
 
-        # Game ends for reasons other than checkmate
-        if board.is_game_over(claim_draw=True):
+        if not any(board.legal_moves):
             return 0.0
 
         return None
@@ -336,10 +393,6 @@ class ChessEngine:
             logger.info("Game over: %s", board.is_game_over(claim_draw=True))
             logger.info("Legal move count: %s", board.legal_moves.count())
 
-        # if board.is_game_over(claim_draw=True):
-        #     logger.info("Position is game over. Returning None.")
-        #     return None
-
         if use_book and self.book:
             try:
                 entry = self.book.weighted_choice(board)
@@ -347,6 +400,13 @@ class ChessEngine:
                 return entry.move
             except (IndexError, KeyError):
                 pass
+
+        # Use the instance-level self.tablebase opened in __init__
+        if self.tablebase is not None and board.occupied.bit_count() <= self.max_n_tb:
+            tb_move = select_dtz_move(board, self.tablebase, self.max_n_tb)
+            if tb_move is not None:
+                logger.info("Syzygy DTZ move: %s", tb_move)
+                return tb_move
 
         max_depth = self.depth if depth is None else depth
         best_move = next(iter(board.legal_moves), None)

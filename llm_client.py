@@ -15,7 +15,7 @@ import configs
 Path("results").mkdir(parents=True, exist_ok=True)
 
 logging.basicConfig(
-    filename="results/experiment_ab.log",
+    filename="results/experiment_ab_his_swap.log",
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
@@ -193,7 +193,7 @@ class LLMEvaluator:
         self,
         client: LLMClient,
         score_limit=1000,
-        cache_path="cache/llm_evaluations.json",
+        cache_path="cache/llm_evaluations_swap.json",
         save_interval=10
     ):
         self.client = client
@@ -366,6 +366,17 @@ class LLMPlayer:
         if not legal_moves:
             return None
 
+        move_history = board.move_stack
+
+        move_history_san = []
+        temp_board = board.root()
+
+        for move in move_history:
+            move_history_san.append(temp_board.san(move))
+            temp_board.push(move)
+
+        history = " ".join(move_history_san)
+
         prompt = (
             "You are an expert chess player. "
             f"You are playing as {'White' if board.turn else 'Black'}. "
@@ -383,10 +394,11 @@ class LLMPlayer:
             "Do not include explanations, Markdown, labels, "
             "or any additional text.\n\n"
 
+            f"Move history (SAN): {history}\n\n"
             f"FEN: {board.fen()}\n"
-            f"Legal UCI moves: {', '.join(legal_moves)}"
+            f"Only choose moves from this list: Legal UCI moves: {', '.join(legal_moves)}"
         )
-
+        
         raw = self.client.chat(messages=[{"role": "system", "content": "You are a strong chess player. "},
                                          {"role": "user", "content": prompt}],
                                 max_tokens=max_tokens,
@@ -395,14 +407,14 @@ class LLMPlayer:
         if not raw:
             raise ValueError("LLM returned an empty move.")
 
-        token = raw.strip().split()[0].strip("`.,;:")
+        # Find all UCI-formatted tokens in the response
+        candidates = re.findall(r"\b[a-h][1-8][a-h][1-8][qrbn]?\b", raw.lower())
 
-        try:
-            move = chess.Move.from_uci(token)
-        except ValueError:
-            raise ValueError(f"LLM returned an invalide UCI move: {raw!r}")
+        # Filter to moves that are actually legal on the current board
+        valid_candidates = [c for c in candidates if c in legal_moves]
 
-        if move not in board.legal_moves:
-            raise ValueError(f"LLM returned an illegal move: {token}")
+        if valid_candidates:
+            # Take the last mentioned legal move (handles chain-of-thought output)
+            return chess.Move.from_uci(valid_candidates[-1])
 
-        return move
+        raise ValueError(f"LLM returned no legal move. Raw output: {raw!r}")

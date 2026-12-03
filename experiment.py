@@ -59,7 +59,7 @@ def make_player(kind, depth, book, syzygy, llm_client, tt_cache_dir):
     if kind == "llm":
         llm_evaluator = LLMEvaluator(
             llm_client,
-            cache_path="cache/llm_evaluations.json"
+            cache_path="cache/llm_evaluations_open.json"
         )
 
     engine = ChessEngine(
@@ -292,7 +292,7 @@ def main():
                     for rep in range(args.repeats):
                         print(f"Start rep {rep + 1}/{args.repeats}")
                         # for swap in (False, True): # 2 engine variants swap color
-                        for swap in [False, True]: # 2 engine variants swap color
+                        for swap in [True]: # 2 engine variants swap color
                             start = chess.Board(fen)
                             
                             white, black = (pa, pb)
