@@ -327,8 +327,8 @@ class ChessEngine:
             return tb
 
         if depth <= 0:
-            # return self.quiescence_search(board, alpha, beta, ply, qdepth=configs.QUIESCENCE_DEPTH, temperature=temperature)
-            return self.eval_score(board, temperature=temperature)
+            return self.quiescence_search(board, alpha, beta, ply, qdepth=configs.QUIESCENCE_DEPTH, temperature=temperature)
+            # return self.eval_score(board, temperature=temperature)
 
         key = self.get_tt_key(board) # Return information for a chess position
         alpha_orig = alpha

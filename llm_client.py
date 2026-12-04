@@ -15,7 +15,7 @@ import configs
 Path("results").mkdir(parents=True, exist_ok=True)
 
 logging.basicConfig(
-    filename="results/experiment_ab_his_swap.log",
+    filename="results/experiment.log",
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
@@ -167,11 +167,7 @@ class LLMClient:
                 logger.error("API rate limit reached.")
                 raise
 
-            except BadRequestError:
-                logger.exception("API Bad Request")
-                raise
-
-            except (APIConnectionError, APIError):
+            except (APIConnectionError, APIError, BadRequestError):
                 logger.exception("API request failed")
 
                 if attempt == max_retries - 1:
@@ -193,7 +189,7 @@ class LLMEvaluator:
         self,
         client: LLMClient,
         score_limit=1000,
-        cache_path="cache/llm_evaluations_swap.json",
+        cache_path="cache/llm_evaluations.json",
         save_interval=10
     ):
         self.client = client

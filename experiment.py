@@ -214,10 +214,13 @@ def save_summaries(summaries, output):
     if not summaries:
         return
 
+    fieldnames = list(dict.fromkeys(key for row in summaries for key in row.keys()))
+
     with open(output, "w", newline="") as f:
         writer = csv.DictWriter(
             f,
-            fieldnames=list(summaries[0].keys())
+            fieldnames=fieldnames,
+            restval=0,
         )
         writer.writeheader()
         writer.writerows(summaries)
@@ -292,7 +295,7 @@ def main():
                     for rep in range(args.repeats):
                         print(f"Start rep {rep + 1}/{args.repeats}")
                         # for swap in (False, True): # 2 engine variants swap color
-                        for swap in [True]: # 2 engine variants swap color
+                        for swap in [False, True]: # 2 engine variants swap color
                             start = chess.Board(fen)
                             
                             white, black = (pa, pb)
